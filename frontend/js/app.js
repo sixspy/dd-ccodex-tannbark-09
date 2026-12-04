@@ -8,6 +8,8 @@ createApp({
     ViewSeal,
     ViewBatches,
     ViewGauge,
+    ViewWeigh,
+    ViewDye,
     ViewBins,
     ViewShip,
     ViewStubs,
@@ -26,10 +28,12 @@ createApp({
       { id: "seal", name: "鞣液封存", step: 3 },
       { id: "batches", name: "鞣制结批", step: 4 },
       { id: "gauge", name: "厚度检选", step: 5 },
-      { id: "bins", name: "成革库位", step: 6 },
-      { id: "ship", name: "裁样发运", step: 7 },
-      { id: "stubs", name: "外设空桩", step: 8 },
-      { id: "handbook", name: "工艺手册", step: 9 },
+      { id: "weigh", name: "蓝皮秤重", step: 6 },
+      { id: "dye", name: "染色开鼓", step: 7 },
+      { id: "bins", name: "成革库位", step: 8 },
+      { id: "ship", name: "裁样发运", step: 9 },
+      { id: "stubs", name: "外设空桩", step: 10 },
+      { id: "handbook", name: "工艺手册", step: 11 },
     ];
 
     const canWrite = computed(() => user.value && user.value.role !== "只读");
@@ -95,7 +99,8 @@ createApp({
           </button>
         </nav>
         <div class="step-hint">
-          主骨：入池 → 浸酸 → 封存 → 结批 → 检厚 → 库位 → 发运扣面积
+          主骨：入池 → 浸酸 → 封存 → 结批 → 检厚 → 库位 → 发运扣面积<br/>
+          壬班支线（tannbark-09）：蓝皮秤重联检 → 染色开鼓（缺联检禁开 · 秤重开鼓锁）
         </div>
       </aside>
       <div class="main-pane">
@@ -112,6 +117,8 @@ createApp({
           <ViewSeal v-else-if="page==='seal'" :can-write="canWrite" @msg="onMsg"/>
           <ViewBatches v-else-if="page==='batches'" :can-write="canWrite" @msg="onMsg"/>
           <ViewGauge v-else-if="page==='gauge'" :can-write="canWrite" @msg="onMsg"/>
+          <ViewWeigh v-else-if="page==='weigh'" :can-write="canWrite" @msg="onMsg"/>
+          <ViewDye v-else-if="page==='dye'" :can-write="canWrite" @msg="onMsg"/>
           <ViewBins v-else-if="page==='bins'" :can-write="canWrite" @msg="onMsg"/>
           <ViewShip v-else-if="page==='ship'" :can-write="canWrite" @msg="onMsg"/>
           <ViewStubs v-else-if="page==='stubs'" @msg="onMsg"/>

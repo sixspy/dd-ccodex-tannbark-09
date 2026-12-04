@@ -23,6 +23,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(p), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # 并发双请求争用「秤重开鼓锁」时，写锁等待而非立即 database is locked
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -163,6 +165,54 @@ CREATE TABLE IF NOT EXISTS gauge_sessions (
   note TEXT NOT NULL DEFAULT ''
 );
 
+-- tannbark-09 · 蓝皮秤重联检 → 染色开鼓主链路（定路甲：单事务门禁 + 秤重开鼓锁）
+CREATE TABLE IF NOT EXISTS blue_skins (
+  id INTEGER PRIMARY KEY,
+  skin_code TEXT NOT NULL UNIQUE,
+  lot_id INTEGER REFERENCES hide_lots(id),
+  shift TEXT NOT NULL DEFAULT '壬班',
+  head_count INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT '待秤重',
+  created_at TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS blue_weighs (
+  id INTEGER PRIMARY KEY,
+  weigh_code TEXT NOT NULL UNIQUE,
+  skin_id INTEGER NOT NULL REFERENCES blue_skins(id),
+  skin_code TEXT NOT NULL DEFAULT '',
+  weight_kg REAL NOT NULL,
+  inspect_pass INTEGER NOT NULL DEFAULT 1,
+  pass_flag INTEGER NOT NULL DEFAULT 0,
+  verdict TEXT NOT NULL DEFAULT '未过',
+  fail_reason TEXT NOT NULL DEFAULT '',
+  weigher TEXT NOT NULL DEFAULT '',
+  inspector TEXT NOT NULL DEFAULT '',
+  shift TEXT NOT NULL DEFAULT '壬班',
+  weighed_at TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_blue_weighs_skin ON blue_weighs(skin_id);
+
+CREATE TABLE IF NOT EXISTS dye_drum_opens (
+  id INTEGER PRIMARY KEY,
+  drum_code TEXT NOT NULL UNIQUE,
+  drum_no TEXT NOT NULL DEFAULT '',
+  -- 开鼓号必须挂已过秤蓝皮秤重联检外键，禁空挂；UNIQUE 为同一联检单只许一次正式开鼓的落库边界
+  weigh_id INTEGER NOT NULL UNIQUE REFERENCES blue_weighs(id),
+  skin_id INTEGER NOT NULL REFERENCES blue_skins(id),
+  skin_code TEXT NOT NULL DEFAULT '',
+  shift TEXT NOT NULL DEFAULT '壬班',
+  operator TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '已开鼓',
+  opened_at TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_dye_drum_skin ON dye_drum_opens(skin_id);
+
 CREATE TABLE IF NOT EXISTS leather_bins (
   id INTEGER PRIMARY KEY,
   bin_code TEXT NOT NULL UNIQUE,
@@ -256,6 +306,9 @@ def load_seed(conn: sqlite3.Connection) -> None:
         "liquor_seal_events": "liquor_seal_events",
         "tan_batches": "tan_batches",
         "gauge_sessions": "gauge_sessions",
+        "blue_skins": "blue_skins",
+        "blue_weighs": "blue_weighs",
+        "dye_drum_opens": "dye_drum_opens",
         "leather_bins": "leather_bins",
         "cut_ship_orders": "cut_ship_orders",
         "hide_area_ledger": "hide_area_ledger",
@@ -288,6 +341,18 @@ def stats(conn: sqlite3.Connection) -> dict[str, Any]:
     sealed = conn.execute("SELECT COUNT(*) FROM liquor_recipes WHERE sealed=1").fetchone()[0]
     formal = conn.execute("SELECT COUNT(*) FROM tan_batches WHERE formal_close=1").fetchone()[0]
     pass_g = conn.execute("SELECT COUNT(*) FROM gauge_sessions WHERE pass_flag=1").fetchone()[0]
+    passed_weighs = conn.execute(
+        "SELECT COUNT(*) FROM blue_weighs WHERE pass_flag=1"
+    ).fetchone()[0]
+    dye_drums = conn.execute("SELECT COUNT(*) FROM dye_drum_opens").fetchone()[0]
+    # 事故挂账：正式开鼓行挂在未过秤联检单上（指纹「已开鼓而联检未过」的可断言计数）
+    rogue_dye = conn.execute(
+        """
+        SELECT COUNT(*) FROM dye_drum_opens d
+        JOIN blue_weighs w ON w.id = d.weigh_id
+        WHERE w.pass_flag = 0
+        """
+    ).fetchone()[0]
     return {
         "hide_lots": cnt("hide_lots"),
         "pools": cnt("pool_entries"),
@@ -298,6 +363,11 @@ def stats(conn: sqlite3.Connection) -> dict[str, Any]:
         "formal_batches": int(formal),
         "gauge_sessions": cnt("gauge_sessions"),
         "passed_gauge": int(pass_g),
+        "blue_skins": cnt("blue_skins"),
+        "blue_weighs": cnt("blue_weighs"),
+        "passed_weighs": int(passed_weighs),
+        "dye_drums": int(dye_drums),
+        "rogue_dye_opens": int(rogue_dye),
         "bins": cnt("leather_bins"),
         "cut_orders": cnt("cut_ship_orders"),
     }

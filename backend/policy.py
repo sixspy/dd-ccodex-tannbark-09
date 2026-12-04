@@ -6,6 +6,14 @@ class RuleError(Exception):
     """可预期业务拒绝。"""
 
 
+class LockContention(RuleError):
+    """争用锁冲突（tannbark-09「秤重开鼓锁」双请求仲裁失败）。
+
+    继承 RuleError 以沿用既有 {"ok": false, "error": ...} 响应体约定，
+    app 层额外注册 409 状态码处理器。
+    """
+
+
 class PermError(PermissionError):
   pass
 
@@ -52,3 +60,20 @@ LIQUOR_MUST_SEAL_FOR_FORMAL = True
 
 # 厚度不合格禁止裁样发运扣面积
 GAUGE_MUST_PASS_FOR_CUT = True
+
+# ===========================================================================
+# tannbark-09 · 染色开鼓缺蓝皮秤重联检
+# 正确性口径（取舍段写死，只定甲路径一路，禁止与乙路径影子匣并用）：
+#   蓝皮秤重联检 pass_flag=1 是染色开鼓的唯一前置；开鼓号外键必须挂
+#   已过秤蓝皮联检单，禁空挂；联检缺失/未过 → 拒绝写入，正式开鼓区无新行。
+# ===========================================================================
+
+# 蓝皮秤重合理重量带（公斤/单张蓝皮联检演示口径）
+WEIGH_WEIGHT_MIN_KG = 20.0
+WEIGH_WEIGHT_MAX_KG = 500.0
+
+# 秤重联检必须通过才允许染色开鼓
+WEIGH_JOINT_MUST_PASS_FOR_DYE = True
+
+# 争用面唯一锁名（钉死，不得另起锁名/另建单点）
+WEIGH_DYE_LOCK_KIND = "秤重开鼓锁"

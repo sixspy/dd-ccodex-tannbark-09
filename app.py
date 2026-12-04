@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from backend import (
     bin_flow,
     cut_ship_flow,
     domain_ref,
+    dye_flow,
     gauge_flow,
     hide_flow,
     identity,
@@ -25,6 +27,7 @@ from backend import (
     policy,
     store,
     tan_batch_flow,
+    weigh_flow,
 )
 from backend.store import bootstrap
 
@@ -32,14 +35,22 @@ ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 
 app = FastAPI(title="制革鞣制台", version="1.0.0")
+# 测试可显式注入单一连接（app._conn = conn）；生产路径下 _conn 恒为 None，
+# 改用线程局部连接——sqlite 连接的事务状态不得在并发请求线程间共享
+# （tannbark-09 秤重开鼓锁双请求的 HTTP 并发必须各自持连接参与 UNIQUE 仲裁）。
 _conn: sqlite3.Connection | None = None
+_tls = threading.local()
 
 
 def conn() -> sqlite3.Connection:
     global _conn
-    if _conn is None:
-        _conn = bootstrap()
-    return _conn
+    if _conn is not None:
+        return _conn
+    c = getattr(_tls, "conn", None)
+    if c is None:
+        c = bootstrap()
+        _tls.conn = c
+    return c
 
 
 @app.on_event("startup")
@@ -65,6 +76,11 @@ def _user(authorization: str | None = None, x_token: str | None = None, write: b
 @app.exception_handler(policy.RuleError)
 async def _rule_err(_: Request, exc: policy.RuleError):
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.exception_handler(policy.LockContention)
+async def _lock_err(_: Request, exc: policy.LockContention):
+    return JSONResponse({"ok": False, "error": str(exc)}, status_code=409)
 
 
 @app.exception_handler(PermissionError)
@@ -132,6 +148,26 @@ class GaugeBody(BaseModel):
     note: str = ""
 
 
+class WeighRecordBody(BaseModel):
+    weigh_code: str
+    skin_code: str
+    weight_kg: float
+    shift: str = "壬班"
+    inspect_pass: bool = True
+    lot_id: int | None = None
+    weigher: str = ""
+    inspector: str = ""
+    note: str = ""
+
+
+class DyeOpenBody(BaseModel):
+    drum_code: str
+    weigh_id: int
+    drum_no: str = ""
+    shift: str = "壬班"
+    note: str = ""
+
+
 class BinAssignBody(BaseModel):
     batch_id: int
     area_m2: float
@@ -163,6 +199,8 @@ def meta():
         "invariants": [
             "未封存鞣液配方禁止开正式鞣制结批",
             "未合格厚度检禁止裁样发运扣面积",
+            "缺已过秤蓝皮秤重联检禁止染色开鼓；开鼓号必挂已过秤联检外键（tannbark-09 甲路径）",
+            "秤重开鼓锁并发双请求只许一成一拒",
         ],
         "stats": store.stats(conn()),
     }
@@ -409,6 +447,70 @@ def api_gauge_record(
 ):
     user = _user(authorization, x_token, write=True)
     item = gauge_flow.record_gauge(conn(), user, **body.model_dump())
+    return {"ok": True, "item": item}
+
+
+# ---------------------------------------------------------------------------
+# tannbark-09 · 蓝皮秤重联检 → 染色开鼓（甲路径 + 秤重开鼓锁）
+# ---------------------------------------------------------------------------
+
+@app.get("/api/weigh/skins")
+def api_weigh_skins(
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": weigh_flow.list_skins(conn())}
+
+
+@app.get("/api/weigh/records")
+def api_weigh_list(
+    skin_code: str | None = None,
+    pass_flag: int | None = None,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": weigh_flow.list_records(conn(), skin_code, pass_flag)}
+
+
+@app.post("/api/weigh/records")
+def api_weigh_record(
+    body: WeighRecordBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    item = weigh_flow.record_weigh(conn(), user, **body.model_dump())
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/dye/overview")
+def api_dye_overview(
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, **dye_flow.dye_overview(conn())}
+
+
+@app.get("/api/dye/drums")
+def api_dye_drums(
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": dye_flow.list_drums(conn())}
+
+
+@app.post("/api/dye/drums")
+def api_dye_open(
+    body: DyeOpenBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    item = dye_flow.open_dye_drum(conn(), user, **body.model_dump())
     return {"ok": True, "item": item}
 
 

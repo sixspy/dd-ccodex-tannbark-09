@@ -61,6 +61,13 @@ const BarkApi = (() => {
     batchDetail: (id) => req(`/api/tan/batches/${id}`),
     gaugeList: () => req("/api/gauge/sessions"),
     gaugeRecord: (body) => req("/api/gauge/sessions", { method: "POST", body: JSON.stringify(body) }),
+    blueSkins: () => req("/api/weigh/skins"),
+    weighRecords: (passFlag) =>
+      req("/api/weigh/records" + (passFlag === undefined || passFlag === null ? "" : `?pass_flag=${passFlag}`)),
+    weighRecord: (body) => req("/api/weigh/records", { method: "POST", body: JSON.stringify(body) }),
+    dyeOverview: () => req("/api/dye/overview"),
+    dyeDrums: () => req("/api/dye/drums"),
+    dyeOpen: (body) => req("/api/dye/drums", { method: "POST", body: JSON.stringify(body) }),
     bins: () => req("/api/bins"),
     binAssign: (id, body) =>
       req(`/api/bins/${id}/assign`, { method: "POST", body: JSON.stringify(body) }),
